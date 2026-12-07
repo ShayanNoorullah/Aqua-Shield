@@ -122,10 +122,10 @@
         </header>
         <div class="sensor-value"><span id="flameValue">--</span><small>/ 1023</small></div>
         <div class="meter"><div class="meter-fill" id="flameMeter"></div>
-          <span class="meter-mark" style="left:calc(400/1023*100%)" title="Near threshold 400"></span>
-          <span class="meter-mark" style="left:calc(700/1023*100%)" title="Far threshold 700"></span>
+          <span class="meter-mark" id="flameRedMark" style="left:calc(400/1023*100%)" title="Near threshold 400"></span>
+          <span class="meter-mark" id="flameBlueMark" style="left:calc(700/1023*100%)" title="Far threshold 700"></span>
         </div>
-        <p class="sensor-foot">Near &lt; 400 &middot; Far &lt; 700</p>
+        <p class="sensor-foot" id="flameFoot">Near &lt; 400 &middot; Far &lt; 700</p>
         <canvas class="spark" id="flameChart" height="70" aria-label="Flame reading history" role="img"></canvas>
       </article>
 
@@ -142,9 +142,9 @@
         </header>
         <div class="sensor-value"><span id="gasValue">--</span><small>/ 1023</small></div>
         <div class="meter"><div class="meter-fill" id="gasMeter"></div>
-          <span class="meter-mark" style="left:calc(400/1023*100%)" title="Gas limit 400"></span>
+          <span class="meter-mark" id="gasMark" style="left:calc(400/1023*100%)" title="Gas limit 400"></span>
         </div>
-        <p class="sensor-foot">Alert above 400</p>
+        <p class="sensor-foot" id="gasFoot">Alert above 400</p>
         <canvas class="spark" id="gasChart" height="70" aria-label="Gas reading history" role="img"></canvas>
       </article>
 
@@ -161,9 +161,9 @@
         </header>
         <div class="sensor-value"><span id="tempValue">--</span><small>&deg;C</small></div>
         <div class="meter"><div class="meter-fill" id="tempMeter"></div>
-          <span class="meter-mark" style="left:60%" title="Limit 60 °C"></span>
+          <span class="meter-mark" id="tempMark" style="left:60%" title="Limit 60 °C"></span>
         </div>
-        <p class="sensor-foot">Alert at 60 &deg;C &middot; scale 0&ndash;100 &deg;C</p>
+        <p class="sensor-foot" id="tempFoot">Alert at 60 &deg;C &middot; scale 0&ndash;100 &deg;C</p>
         <canvas class="spark" id="tempChart" height="70" aria-label="Temperature history" role="img"></canvas>
       </article>
     </section>

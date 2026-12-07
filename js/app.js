@@ -1,9 +1,20 @@
 /*
   AquaShield dashboard
   Reads the Arduino's serial output (Web Serial API), parses each line and
-  renders it. Expected line format, as printed by the sketch:
+  renders it.
 
-  Flame AO: 512 | Flame Status: BLUE - FAR | MQ2: 300 | Gas: NORMAL | Temperature: 25.3 C | Red Alert: NO
+  The parser is FLEXIBLE: a data line is "Label: value | Label: value | ..."
+  Order does not matter and extra fields (ADC, Voltage, ...) are ignored, so
+  you can change the Arduino code freely as long as these labels are kept:
+
+    Flame AO      raw flame reading            (e.g. Flame AO: 512)
+    Flame Status  text containing NEAR / FAR   (optional, else computed)
+    MQ2           raw gas reading              (e.g. MQ2: 300)
+    Gas           DETECTED / NORMAL            (optional, else computed)
+    Temperature   degrees C                    (e.g. Temperature: 25.3 C)
+    Temperature Alert  YES / NO                (optional, else computed)
+    Red Alert     YES / NO                     (optional, else computed)
+    Pump / Buzzer ON / OFF                     (optional, else computed)
 */
 (function () {
   "use strict";
@@ -21,9 +32,6 @@
     STORE_MAX: 5000,    // readings kept for CSV export
     STALE_MS: 3000      // no data for this long = stale
   };
-
-  const LINE_RE =
-    /Flame AO:\s*(-?\d+)\s*\|\s*Flame Status:\s*([^|]+?)\s*\|\s*MQ2:\s*(-?\d+)\s*\|\s*Gas:\s*([A-Z]+)\s*\|\s*Temperature:\s*(-?[\d.]+|nan|inf)\s*C\s*\|\s*Red Alert:\s*([A-Z]+)/i;
 
   // ---------- DOM ----------
   const $ = (id) => document.getElementById(id);
@@ -121,27 +129,77 @@
   }
 
   // ---------- PARSING ----------
+  // Turn "Label: value | Label: value" into { normalisedlabel: "value" }
+  function splitFields(raw) {
+    const f = {};
+    raw.split("|").forEach((seg) => {
+      const i = seg.indexOf(":");
+      if (i < 0) return;
+      const key = seg.slice(0, i).toLowerCase().replace(/[^a-z0-9]/g, "");
+      const val = seg.slice(i + 1).trim();
+      if (key && val !== "") f[key] = val;
+    });
+    return f;
+  }
+  const firstOf = (f, keys) => { for (const k of keys) if (f[k] !== undefined) return f[k]; return undefined; };
+  const toNum = (v) => {
+    if (v === undefined) return null;
+    const m = String(v).match(/-?\d+(?:\.\d+)?/);
+    return m ? parseFloat(m[0]) : null;
+  };
+  const isNum = (v) => v !== undefined && /^-?\d+(\.\d+)?$/.test(String(v).trim());
+  const toBool = (v) => (v === undefined ? null : /^(YES|ON|TRUE|1|DETECTED|ALERT|HIGH)\b/i.test(String(v).trim()));
+
   function parseLine(raw) {
-    const m = raw.match(LINE_RE);
-    if (!m) return null;
-    const status = m[2].trim().toUpperCase();
-    const temperature = parseFloat(m[5]);
+    if (raw.indexOf("|") < 0) return null;
+    const f = splitFields(raw);
+
+    // Raw values (labels can be written a few ways)
+    const flame = toNum(firstOf(f, ["flameao", "flame", "flamevalue"]));
+    const gasRawLabel = firstOf(f, ["mq2", "mq2value", "gasvalue", "gasao", "gasanalog"]);
+    const gas = gasRawLabel !== undefined ? toNum(gasRawLabel) : (isNum(f.gas) ? toNum(f.gas) : null);
+    const tVal = firstOf(f, ["temperature", "temp", "temperaturec", "tempc"]);
+    const t = toNum(tVal);
+    if (flame === null && gas === null && t === null) return null; // not a data line
+
+    const temperature = t !== null && !/nan|inf/i.test(String(tVal)) ? t : NaN;
+
+    // Flame state: use the board's text if given, otherwise work it out
+    let status = (firstOf(f, ["flamestatus", "flamestate"]) || "").toUpperCase();
+    if (!status && flame !== null) {
+      status = flame < CFG.FLAME_RED ? "RED - NEAR" : flame < CFG.FLAME_BLUE ? "BLUE - FAR" : "NORMAL";
+    }
+    if (!status) status = "NORMAL";
+
+    // Gas state
+    let gasDetected;
+    if (f.gas !== undefined && !isNum(f.gas)) gasDetected = toBool(f.gas) === true && !/^NO/i.test(f.gas);
+    else gasDetected = gas !== null && gas > CFG.GAS_LIMIT;
+    if (f.gas !== undefined && /^(NORMAL|NO|OFF|SAFE|CLEAR|OK)/i.test(f.gas)) gasDetected = false;
+
     const r = {
       time: new Date(),
-      flame: parseInt(m[1], 10),
+      flame: flame,
       flameStatus: status,
-      gas: parseInt(m[3], 10),
-      gasDetected: m[4].toUpperCase() === "DETECTED",
-      temperature: isFinite(temperature) ? temperature : NaN,
-      redAlert: m[6].toUpperCase() === "YES"
+      gas: gas,
+      gasDetected: gasDetected,
+      temperature: temperature
     };
-    // Derived outputs, matching the sketch logic
     r.flameNear = status.includes("NEAR");
-    r.flameFar = status.includes("FAR");
-    r.highTemp = isFinite(r.temperature) && r.temperature >= CFG.TEMP_LIMIT;
+    r.flameFar = status.includes("FAR") && !r.flameNear;
+
+    const tempAlert = toBool(firstOf(f, ["temperaturealert", "tempalert", "hightemperature", "hightemp"]));
+    r.highTemp = tempAlert !== null ? tempAlert : (isFinite(temperature) && temperature >= CFG.TEMP_LIMIT);
+
+    const red = toBool(firstOf(f, ["redalert", "firealert", "alert"]));
+    r.redAlert = red !== null ? red : (r.flameNear || r.highTemp);
+
     r.blueAlert = r.flameFar || r.gasDetected;
-    r.pump = r.flameNear;          // relay only on flame near
-    r.buzzer = r.redAlert;         // buzzer only with red alert
+
+    const pump = toBool(firstOf(f, ["pump", "relay", "waterpump"]));
+    const buzzer = toBool(firstOf(f, ["buzzer", "alarm"]));
+    r.pump = pump !== null ? pump : r.flameNear;          // relay only on flame near
+    r.buzzer = buzzer !== null ? buzzer : r.redAlert;      // buzzer only with red alert
     r.level = r.redAlert ? "danger" : r.blueAlert ? "warn" : "safe";
     return r;
   }
@@ -152,7 +210,7 @@
     const r = parseLine(line);
     if (!r) {
       consoleLine(line, "sys");
-      if (/AQUASHIELD SYSTEM STARTED/i.test(line)) addEvent("info", "Arduino reported: system started");
+      if (/AQUASHIELD SYSTEM (STARTED|READY)/i.test(line)) addEvent("info", "Arduino reported: system ready");
       return;
     }
     consoleLine(line, r.redAlert ? "alert" : "");
@@ -164,7 +222,7 @@
     state.lastDataAt = Date.now();
     state.count++;
     if (isFinite(r.temperature)) state.maxTemp = state.maxTemp === null ? r.temperature : Math.max(state.maxTemp, r.temperature);
-    state.maxGas = state.maxGas === null ? r.gas : Math.max(state.maxGas, r.gas);
+    if (r.gas !== null) state.maxGas = state.maxGas === null ? r.gas : Math.max(state.maxGas, r.gas);
 
     // Banner
     const titles = { safe: "All clear", warn: "Warning", danger: "FIRE ALERT" };
@@ -172,7 +230,7 @@
     if (r.level === "danger") {
       const why = [];
       if (r.flameNear) why.push("flame detected nearby");
-      if (r.highTemp) why.push(`temperature ${r.temperature.toFixed(1)} °C`);
+      if (r.highTemp) why.push(isFinite(r.temperature) ? `temperature ${r.temperature.toFixed(1)} °C` : "high temperature");
       desc = (why.length ? why.join(" and ") : "red alert reported") + (r.pump ? ". Pump running." : ".");
     } else if (r.level === "warn") {
       const why = [];
@@ -207,15 +265,15 @@
     // Flame
     const flameLevel = r.flameNear ? "danger" : r.flameFar ? "warn" : "safe";
     el.flameCard.dataset.level = flameLevel;
-    el.flameValue.textContent = r.flame;
+    el.flameValue.textContent = r.flame === null ? "--" : r.flame;
     el.flameBadge.textContent = r.flameNear ? "NEAR" : r.flameFar ? "FAR" : "NORMAL";
-    el.flameMeter.style.width = clamp(r.flame / 1023 * 100, 0, 100) + "%";
+    el.flameMeter.style.width = clamp((r.flame || 0) / 1023 * 100, 0, 100) + "%";
 
     // Gas
     el.gasCard.dataset.level = r.gasDetected ? "warn" : "safe";
-    el.gasValue.textContent = r.gas;
+    el.gasValue.textContent = r.gas === null ? "--" : r.gas;
     el.gasBadge.textContent = r.gasDetected ? "DETECTED" : "NORMAL";
-    el.gasMeter.style.width = clamp(r.gas / 1023 * 100, 0, 100) + "%";
+    el.gasMeter.style.width = clamp((r.gas || 0) / 1023 * 100, 0, 100) + "%";
 
     // Temperature
     el.tempCard.dataset.level = r.highTemp ? "danger" : "safe";
@@ -255,9 +313,9 @@
     const tr = document.createElement("tr");
     tr.innerHTML =
       `<td>${timeStr(r.time)}</td>` +
-      `<td>${r.flame}</td>` +
+      `<td>${r.flame === null ? "--" : r.flame}</td>` +
       `<td><span class="tag ${fl}">${escapeHtml(r.flameStatus)}</span></td>` +
-      `<td>${r.gas}</td>` +
+      `<td>${r.gas === null ? "--" : r.gas}</td>` +
       `<td><span class="tag ${r.gasDetected ? "warn" : "safe"}">${r.gasDetected ? "DETECTED" : "NORMAL"}</span></td>` +
       `<td>${isFinite(r.temperature) ? r.temperature.toFixed(1) + " °C" : "--"}</td>` +
       `<td><span class="tag ${r.redAlert ? "danger" : "safe"}">${r.redAlert ? "YES" : "NO"}</span></td>`;
@@ -572,7 +630,7 @@
     if (!state.store.length) { toast("No readings to export yet"); return; }
     const head = ["timestamp", "flame_ao", "flame_status", "mq2", "gas", "temperature_c", "red_alert", "pump", "buzzer"];
     const rows = state.store.map((r) => [
-      r.time.toISOString(), r.flame, `"${r.flameStatus}"`, r.gas, r.gasDetected ? "DETECTED" : "NORMAL",
+      r.time.toISOString(), r.flame === null ? "" : r.flame, `"${r.flameStatus}"`, r.gas === null ? "" : r.gas, r.gasDetected ? "DETECTED" : "NORMAL",
       isFinite(r.temperature) ? r.temperature.toFixed(1) : "", r.redAlert ? "YES" : "NO",
       r.pump ? "ON" : "OFF", r.buzzer ? "ON" : "OFF"
     ].join(","));
@@ -586,6 +644,20 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
+
+  // ---------- THRESHOLD LABELS (driven by CFG, nothing to edit in index.html) ----------
+  function applyThresholds() {
+    const setMark = (id, left, title) => { const n = $(id); if (n) { n.style.left = left; n.title = title; } };
+    const setText = (id, t) => { const n = $(id); if (n) n.textContent = t; };
+    setMark("flameRedMark", `${CFG.FLAME_RED / 1023 * 100}%`, `Near threshold ${CFG.FLAME_RED}`);
+    setMark("flameBlueMark", `${CFG.FLAME_BLUE / 1023 * 100}%`, `Far threshold ${CFG.FLAME_BLUE}`);
+    setText("flameFoot", `Near < ${CFG.FLAME_RED} \u00b7 Far < ${CFG.FLAME_BLUE}`);
+    setMark("gasMark", `${CFG.GAS_LIMIT / 1023 * 100}%`, `Gas limit ${CFG.GAS_LIMIT}`);
+    setText("gasFoot", `Alert above ${CFG.GAS_LIMIT}`);
+    setMark("tempMark", `${CFG.TEMP_LIMIT / CFG.TEMP_SCALE_MAX * 100}%`, `Limit ${CFG.TEMP_LIMIT} \u00b0C`);
+    setText("tempFoot", `Alert at ${CFG.TEMP_LIMIT} \u00b0C \u00b7 scale 0\u2013${CFG.TEMP_SCALE_MAX} \u00b0C`);
+  }
+  applyThresholds();
 
   // Initial empty charts
   drawCharts();
