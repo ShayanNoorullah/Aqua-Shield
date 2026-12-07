@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="AquaShield fire detection system: live dashboard for Arduino serial monitor readings." />
+  <meta name="theme-color" content="#0b1220" />
+  <title>AquaShield Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M32 4C22 18 12 28 12 40a20 20 0 0 0 40 0C52 28 42 18 32 4z' fill='%2338bdf8'/><path d='M32 26c-4 6-8 10-8 15a8 8 0 0 0 16 0c0-5-4-9-8-15z' fill='%23f97316'/></svg>" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script>
+    // Apply saved theme before paint to avoid a flash
+    (function () {
+      var t = localStorage.getItem("aqua-theme");
+      if (!t) t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M32 4C22 18 12 28 12 40a20 20 0 0 0 40 0C52 28 42 18 32 4z" fill="currentColor" />
+        <path d="M32 26c-4 6-8 10-8 15a8 8 0 0 0 16 0c0-5-4-9-8-15z" fill="var(--orange)" />
+      </svg>
+      <div>
+        <h1>AquaShield</h1>
+        <p class="subtitle">Fire Detection Dashboard</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="conn-pill" id="connPill" data-state="off">
+        <span class="dot"></span><span id="connText">Disconnected</span>
+      </span>
+      <button class="icon-btn" id="themeBtn" aria-label="Toggle dark or light mode" title="Toggle theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><g stroke-linecap="round"><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Connection controls -->
+    <section class="card controls" aria-label="Connection">
+      <div class="controls-row">
+        <label class="field">
+          <span>Baud rate</span>
+          <select id="baudSelect">
+            <option>4800</option>
+            <option selected>9600</option>
+            <option>19200</option>
+            <option>38400</option>
+            <option>57600</option>
+            <option>115200</option>
+          </select>
+        </label>
+        <button class="btn btn-primary" id="connectBtn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4"/></svg>
+          <span>Connect Arduino</span>
+        </button>
+        <button class="btn btn-ghost" id="demoBtn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
+          <span>Demo mode</span>
+        </button>
+      </div>
+      <p class="hint" id="supportHint"></p>
+    </section>
+
+    <!-- System status banner -->
+    <section class="status-banner" id="statusBanner" data-level="idle" aria-live="polite">
+      <div class="status-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6z"/><path d="M9 12l2 2 4-4" class="check"/></svg>
+      </div>
+      <div class="status-text">
+        <p class="status-label">System status</p>
+        <h2 id="statusTitle">Waiting for data</h2>
+        <p id="statusDesc">Connect the Arduino over USB or start demo mode.</p>
+      </div>
+      <div class="status-meta">
+        <span class="meta-label">Last update</span>
+        <span id="lastUpdate">--</span>
+      </div>
+    </section>
+
+    <!-- Indicators -->
+    <section class="indicators" aria-label="Outputs">
+      <div class="indicator card">
+        <p class="ind-label">LED</p>
+        <div class="leds">
+          <span class="led green" id="ledGreen" title="Green: safe"></span>
+          <span class="led blue" id="ledBlue" title="Blue: warning"></span>
+          <span class="led red" id="ledRed" title="Red: danger"></span>
+        </div>
+      </div>
+      <div class="indicator card">
+        <p class="ind-label">Pump relay</p>
+        <p class="ind-value" id="pumpState" data-on="false">OFF</p>
+      </div>
+      <div class="indicator card">
+        <p class="ind-label">Buzzer</p>
+        <p class="ind-value" id="buzzerState" data-on="false">OFF</p>
+      </div>
+      <div class="indicator card">
+        <p class="ind-label">Red alert</p>
+        <p class="ind-value" id="redAlertState" data-on="false">NO</p>
+      </div>
+    </section>
+
+    <!-- Sensor cards -->
+    <section class="sensors" aria-label="Sensors">
+      <article class="card sensor" id="flameCard" data-level="idle">
+        <header class="sensor-head">
+          <div class="sensor-icon flame" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 0 2 1 3 2 3 0-3-1-5 1-8z"/></svg>
+          </div>
+          <div>
+            <h3>Flame sensor</h3>
+            <p class="sensor-sub">Analog A4 &middot; lower = stronger</p>
+          </div>
+          <span class="badge" id="flameBadge">--</span>
+        </header>
+        <div class="sensor-value"><span id="flameValue">--</span><small>/ 1023</small></div>
+        <div class="meter"><div class="meter-fill" id="flameMeter"></div>
+          <span class="meter-mark" style="left:calc(400/1023*100%)" title="Near threshold 400"></span>
+          <span class="meter-mark" style="left:calc(700/1023*100%)" title="Far threshold 700"></span>
+        </div>
+        <p class="sensor-foot">Near &lt; 400 &middot; Far &lt; 700</p>
+        <canvas class="spark" id="flameChart" height="70" aria-label="Flame reading history" role="img"></canvas>
+      </article>
+
+      <article class="card sensor" id="gasCard" data-level="idle">
+        <header class="sensor-head">
+          <div class="sensor-icon gas" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 14c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2M4 18c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2M8 8a4 4 0 1 1 8 0"/></svg>
+          </div>
+          <div>
+            <h3>MQ-2 gas</h3>
+            <p class="sensor-sub">Analog A0 &middot; smoke / LPG</p>
+          </div>
+          <span class="badge" id="gasBadge">--</span>
+        </header>
+        <div class="sensor-value"><span id="gasValue">--</span><small>/ 1023</small></div>
+        <div class="meter"><div class="meter-fill" id="gasMeter"></div>
+          <span class="meter-mark" style="left:calc(400/1023*100%)" title="Gas limit 400"></span>
+        </div>
+        <p class="sensor-foot">Alert above 400</p>
+        <canvas class="spark" id="gasChart" height="70" aria-label="Gas reading history" role="img"></canvas>
+      </article>
+
+      <article class="card sensor" id="tempCard" data-level="idle">
+        <header class="sensor-head">
+          <div class="sensor-icon temp" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0zM12 9v7"/></svg>
+          </div>
+          <div>
+            <h3>Temperature</h3>
+            <p class="sensor-sub">LM35 &middot; Analog A1</p>
+          </div>
+          <span class="badge" id="tempBadge">--</span>
+        </header>
+        <div class="sensor-value"><span id="tempValue">--</span><small>&deg;C</small></div>
+        <div class="meter"><div class="meter-fill" id="tempMeter"></div>
+          <span class="meter-mark" style="left:60%" title="Limit 60 °C"></span>
+        </div>
+        <p class="sensor-foot">Alert at 60 &deg;C &middot; scale 0&ndash;100 &deg;C</p>
+        <canvas class="spark" id="tempChart" height="70" aria-label="Temperature history" role="img"></canvas>
+      </article>
+    </section>
+
+    <!-- Stats -->
+    <section class="card stats" aria-label="Session statistics">
+      <div class="stat"><span class="stat-num" id="statReadings">0</span><span class="stat-label">Readings</span></div>
+      <div class="stat"><span class="stat-num" id="statAlerts">0</span><span class="stat-label">Red alerts</span></div>
+      <div class="stat"><span class="stat-num" id="statMaxTemp">--</span><span class="stat-label">Max temp</span></div>
+      <div class="stat"><span class="stat-num" id="statMaxGas">--</span><span class="stat-label">Max gas</span></div>
+      <div class="stat"><span class="stat-num" id="statUptime">00:00</span><span class="stat-label">Session</span></div>
+    </section>
+
+    <!-- Logs -->
+    <section class="logs">
+      <article class="card log-card">
+        <header class="log-head">
+          <h3>Readings</h3>
+          <div class="log-actions">
+            <button class="btn btn-sm btn-ghost" id="exportBtn" title="Download readings as CSV">Export CSV</button>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="readings">
+            <thead>
+              <tr><th>Time</th><th>Flame</th><th>Status</th><th>MQ-2</th><th>Gas</th><th>Temp</th><th>Alert</th></tr>
+            </thead>
+            <tbody id="readingsBody">
+              <tr class="empty"><td colspan="7">No readings yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card log-card">
+        <header class="log-head">
+          <h3>Serial monitor</h3>
+          <div class="log-actions">
+            <label class="toggle"><input type="checkbox" id="autoScroll" checked /><span>Auto-scroll</span></label>
+            <button class="btn btn-sm btn-ghost" id="pauseBtn">Pause</button>
+            <button class="btn btn-sm btn-ghost" id="clearBtn">Clear</button>
+          </div>
+        </header>
+        <pre class="console" id="console" aria-live="off"></pre>
+      </article>
+    </section>
+
+    <section class="card events">
+      <header class="log-head">
+        <h3>Event timeline</h3>
+        <label class="toggle"><input type="checkbox" id="soundToggle" /><span>Alarm sound</span></label>
+      </header>
+      <ul class="event-list" id="eventList">
+        <li class="empty">No events yet</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>AquaShield &middot; Arduino UNO R3 &middot; Readings come from the board's serial output</p>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
