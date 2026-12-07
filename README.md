@@ -36,8 +36,23 @@ Reading the board uses the browser's [Web Serial API](https://developer.mozilla.
 
 ### Serial format parsed
 
+The dashboard reads any line shaped like `Label: value | Label: value | ...`. Order does not matter and extra fields (ADC, Voltage, ...) are ignored, so you can edit the Arduino code freely as long as you keep these labels:
+
+| Label | Example | Needed? |
+|---|---|---|
+| `Flame AO` | `Flame AO: 512` | yes |
+| `MQ2` | `MQ2: 300` | yes |
+| `Temperature` | `Temperature: 25.3 C` | yes |
+| `Flame Status` | `BLUE - FAR` / `RED - NEAR` / `NORMAL` | optional (computed from thresholds if missing) |
+| `Gas` | `DETECTED` / `NORMAL` | optional |
+| `Temperature Alert` | `YES` / `NO` | optional |
+| `Red Alert` | `YES` / `NO` | optional |
+| `Pump`, `Buzzer` | `ON` / `OFF` | optional |
+
+Example:
+
 ```
-Flame AO: 512 | Flame Status: BLUE - FAR | MQ2: 300 | Gas: NORMAL | Temperature: 25.3 C | Red Alert: NO
+Flame AO: 512 | Flame Status: BLUE - FAR | MQ2: 300 | Gas: NORMAL | ADC: 51.2 | Voltage: 0.250 V | Temperature: 25.3 C | Temperature Alert: NO | Red Alert: NO
 ```
 
-If you change the thresholds in the sketch, update `CFG` at the top of `js/app.js` and the marker positions in `index.html`. They only affect how readings are displayed. The alert states themselves come from the board's own output.
+If you change the thresholds in the sketch, change them in **one place only**: `CFG` at the top of `js/app.js`. The meter markers and labels update automatically.
